@@ -12,6 +12,11 @@ class MultiTests(unittest.TestCase):
             job=workflow.normalize(dict(language=lang,alignment='auto',source_srt=str(self.f),video=str(self.f),audio=str(self.f),output=str(self.p),**options))
             self.assertEqual(job['alignment'],'multi');self.assertEqual(job['target_srt'],str(self.f))
     def test_words_and_reference_times(self):
+        display=[(6,14.,16.,'SRT 正式字幕'),(7,16.,18.,'下一句')]
+        located=[(6,13.3,15.4,'临时转写'),(7,16.26,17.62,'不同参考文字')]
+        self.assertEqual(m.keep_display_subtitles(display,located),
+                         [(6,13.3,15.4,'SRT 正式字幕'),(7,16.26,17.62,'下一句')])
+        with self.assertRaises(ValueError):m.keep_display_subtitles(display,located[:1])
         for text in ('目を覚ましてください。','Réveillez-vous maintenant.','Bitte wachen Sie auf.'):
             cues=[(1,20,30,text)]
             result={'segments':[{'words':[dict(word=text,start=1.,end=2.)]}]}
