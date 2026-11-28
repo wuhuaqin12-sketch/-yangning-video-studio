@@ -40,3 +40,21 @@ class LocalBorrowTests(unittest.TestCase):
         self.assertTrue(audit['review_required'])
         self.assertNotEqual(audit['level'],6)
         self.assertAlmostEqual(mapping(7.),6.)
+
+    def test_semantic_level_only_after_short_local_windows_fail(self):
+        x=[0,.1,.2,.3,5.];y=[0.,1.,2.,3.,4.]
+        source=[(i+1,float(i),i+.05,str(i)) for i in range(4)]
+        voice=[(i+1,x[i],x[i]+.05,str(i)) for i in range(4)]
+        mapping,anchors,audit=rescue(source,voice,4.,5.,PchipInterpolator(x,y))
+        self.assertEqual(audit['level'],5)
+        self.assertLessEqual(_peak(mapping,anchors),MAX_SPEED+1e-6)
+
+    def test_global_level_only_when_semantic_boundary_blocks_local(self):
+        x=[0,.1,.8,.9,5.];y=[0.,1.,2.,3.,4.]
+        source=[(i+1,float(i),i+.05,str(i)) for i in range(4)]
+        voice=[(i+1,x[i],x[i]+.05,str(i)) for i in range(4)]
+        mapping,anchors,audit=rescue(source,voice,4.,5.,PchipInterpolator(x,y))
+        self.assertEqual(audit['level'],6)
+        self.assertEqual(audit['status'],'global_picture_review')
+        self.assertTrue(audit['review_required'])
+        self.assertLessEqual(_peak(mapping,anchors),MAX_SPEED+1e-6)
