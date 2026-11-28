@@ -223,8 +223,13 @@ def prepare(job,cancel,progress=lambda s:None):
             se=src[index+1][1] if index+1<len(src) else vd
             de=dst[index+1][1] if index+1<len(dst) else duration
             needed[s[0]]=max(0.,se-s[1]-(mapped(de,events)-mapped(d[1],events))/playback_speed(job))
-        cuts=quiet_picture_cuts(job['video'],src,vd,
-                                 any(s['codec_type']=='audio' for s in vi['streams']),cancel,needed)
+        # Preserve the exact legacy picture mapping for already safe material.
+        baseline,_=visual_timeline(src,dst,vd,duration)
+        baseline_risk=any(w['max_picture_speed']>1.5 for w in
+                          picture_motion_warnings(baseline,src,dst,vd,duration))
+        cuts=(quiet_picture_cuts(job['video'],src,vd,
+               any(s['codec_type']=='audio' for s in vi['streams']),cancel,needed)
+              if baseline_risk else [])
         job['_picture_cuts']=cuts
         save_json(folder/'原画面静音剪切记录.json',cuts)
         if cuts:progress(f'原片句间确认{len(cuts)}处静音且画面变化较小的候选剪切；请预览每处人物动作')
