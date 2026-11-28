@@ -35,6 +35,9 @@ def normalize(job):
         else:raise ValueError('已校对时间轴模式或未列出的语言，请在更多设置中选择匹配配音的SRT。')
     for key,label in [('video','原视频'),('audio','目标配音'),('source_srt','原视频SRT'),('target_srt','配音参考SRT')]:
         if not job.get(key) or not Path(job[key]).is_file():raise ValueError('请选择有效的'+label+'文件。')
+    if job.get('alignment_reference_srt'):
+        if job['alignment']!='multi' or not Path(job['alignment_reference_srt']).is_file():
+            raise ValueError('请提供有效的配音定位参考 SRT，并选择多语言自动定位。')
     if not job.get('output'):raise ValueError('请选择输出文件夹。')
     return job
 
