@@ -25,3 +25,18 @@ class PictureRescueTests(unittest.TestCase):
         s=[(1,0,3,'a')];t=[(1,0,1,'a')]
         _,(_,_,audit)=self.check(s,t,3,1)
         self.assertEqual(audit['status'],'manual_review_required')
+
+class LocalBorrowTests(unittest.TestCase):
+    def test_multiple_bad_intervals_keep_distant_sentence_anchor(self):
+        source=[(i, float(i-1), float(i), str(i)) for i in range(1,7)]
+        target=[(1,0.,.8,'1'),(2,.8,1.1,'2'),(3,1.1,2.,'3'),
+                (4,3.,4.,'4'),(5,4.,5.,'5'),(6,5.,6.,'6')]
+        x=[0.]+[c[1] for c in target[1:]]+[7.]
+        y=[0.]+[c[1] for c in source[1:]]+[6.]
+        baseline=PchipInterpolator(x,y)
+        mapping,anchors,audit=rescue(source,target,6.,7.,baseline)
+        self.assertLessEqual(_peak(mapping,anchors),MAX_SPEED+1e-6)
+        self.assertIn(4.,anchors)
+        self.assertTrue(audit['review_required'])
+        self.assertNotEqual(audit['level'],6)
+        self.assertAlmostEqual(mapping(7.),6.)
