@@ -72,6 +72,13 @@ class MultiTests(unittest.TestCase):
         self.assertEqual(len(aligned),2)
         self.assertEqual(aligned[1][1:3],(2.0,3.1))
 
+    def test_collapsed_french_words_do_not_pass_as_real_cue_time(self):
+        words=[dict(word=w,start=1.0 if n else .5,end=1.0) for n,w in
+               enumerate(['Parce',' que',' vous',' êtes',' soit',' attachés',' à',' ce'])]
+        with self.assertRaisesRegex(ValueError,'词级定位大量零时长'):
+            m.validate([(6,14.1,16.133,'Parce que vous êtes soit attachés à ce')],
+                       {'segments':[{'words':words}]},3.,join_subwords=True)
+
     def test_zero_duration_retries_neighbours_without_source_times(self):
         cues=[(1,40,41,'Bonjour.'),(2,41,42,'Vous êtes ici.'),(3,42,43,'Merci.')]
         requests=[]
