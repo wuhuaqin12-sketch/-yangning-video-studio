@@ -49,6 +49,15 @@ class LocalBorrowTests(unittest.TestCase):
         self.assertEqual(audit['level'],5)
         self.assertLessEqual(_peak(mapping,anchors),MAX_SPEED+1e-6)
 
+    def test_level_four_borrows_only_two_neighbouring_intervals(self):
+        x=[0,.1,.2,3.,4.];y=[0.,1.,2.,3.,4.]
+        source=[(i+1,float(i),i+.05,str(i)) for i in range(4)]
+        voice=[(i+1,x[i],x[i]+.05,str(i)) for i in range(4)]
+        mapping,anchors,audit=rescue(source,voice,4.,4.,PchipInterpolator(x,y))
+        self.assertEqual(audit['level'],4)
+        self.assertEqual(audit['affected_cues'],[2,3])
+        self.assertLessEqual(_peak(mapping,anchors),MAX_SPEED+1e-6)
+
     def test_global_level_only_when_semantic_boundary_blocks_local(self):
         x=[0,.1,.8,.9,5.];y=[0.,1.,2.,3.,4.]
         source=[(i+1,float(i),i+.05,str(i)) for i in range(4)]
