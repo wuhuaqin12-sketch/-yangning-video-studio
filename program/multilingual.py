@@ -3,6 +3,13 @@ import json,math,os,re,subprocess,sys,time,unicodedata
 from pathlib import Path
 from media import Cancelled,executable
 LANGUAGES={'en','ja','fr','de','es','it','ko','pt','zh','id','yue'}
+def keep_display_subtitles(display, located):
+    """Use only verified voice times from a separate positioning reference."""
+    if [c[0] for c in display]!=[c[0] for c in located]:
+        raise ValueError('配音定位参考稿与正式 SRT 的句号及数量不一致。')
+    return [(original[0],cue[1],cue[2],original[3])
+            for original,cue in zip(display,located)]
+
 def text_key(text):
     text=re.sub('<[^>]*>','',text)
     return ''.join(c for c in unicodedata.normalize('NFKC',text).casefold() if c.isalnum())
