@@ -48,6 +48,7 @@ def selected_visual_timeline(source,target,source_duration,target_duration,job):
         virtual_source,virtual_duration,restore,virtual=picture_clock(source,cuts,source_duration)
         without=dict(job,_picture_cuts=[])
         inner,anchors=selected_visual_timeline(virtual_source,target,virtual_duration,target_duration,without)
+        if without.get('_picture_rescue'):job['_picture_rescue']=without['_picture_rescue']
         class CutPictureTimeline:
             def __call__(self,t):
                 values=np.asarray(inner(t))
@@ -91,7 +92,12 @@ def selected_visual_timeline(source,target,source_duration,target_duration,job):
                 if np.ndim(time):return np.asarray([at(float(t)) for t in np.asarray(time).flat]).reshape(np.shape(time))
                 return at(float(time))
             return rate
-    return NaturalPictureTimeline(),anchors
+    natural=NaturalPictureTimeline()
+    from picture_rescue import rescue
+    resolved,resolved_anchors,audit=rescue(source,target,source_duration,target_duration,natural)
+    if audit['level']>1:
+        job['_picture_rescue']=audit
+    return resolved,resolved_anchors
 
 def picture_motion_warnings(mapping,source,target,source_duration,target_duration):
     """List risky output intervals without changing the legacy start mapping."""
@@ -345,11 +351,14 @@ def render(folder,cancel,progress=lambda s:None):
     if src[-1][2]>decoded_vd+.15:raise ValueError('原字幕超出实际可解码画面，请检查字幕末尾。')
     inv,tx=selected_visual_timeline(src,adjusted,decoded_vd,total,job);n=math.ceil(total*f)
     motion_warnings=picture_motion_warnings(inv,src,adjusted,decoded_vd,total)
+    save_json(folder/'画面补救记录.json',job.get('_picture_rescue',{'level':1,'status':'normal','review_required':False}))
     save_json(folder/'画面时间轴警告.json',motion_warnings)
     severe=[row for row in motion_warnings if row['max_picture_speed']>(1.5 if job.get('picture_fit')=='adaptive' else 4.0)]
     if severe:
         row=severe[0]
         raise ValueError(f"第{row['cue']}句成片{row['output_start']:.2f}–{row['output_end']:.2f}秒需要原画面最高{row['max_picture_speed']:.1f}倍速；已限制句尾停顿并只剪原声静音的句间画面，仍无法自然匹配。请检查该句原片和配音定位，或手工选择安全画面；详情见画面时间轴警告.json。未导出快进视频。")
+    if job.get('_picture_rescue',{}).get('review_required'):
+        progress('画面采用全局兜底；请复核画面补救记录.json中的逐句对应和人物动作')
     for warning in motion_warnings:
         if warning.get('cut_source_seconds'):
             progress(f"画面剪切提示：接第{warning['cue']}句，成片{warning['output_start']:.2f}秒跳过原片{warning['cut_source_seconds']:.2f}秒；请预览人物动作")
@@ -433,7 +442,7 @@ def render(folder,cancel,progress=lambda s:None):
         write_cover({**COVER_DEFAULTS,**opts},folder,cancel,final)
     shutil.copyfile(folder/json.loads((folder/'audio_versions.json').read_text(encoding='utf8'))['B'],folder/'voice.m4a')
     durations={'original_video_seconds':vd,'original_audio_seconds':m['audio_duration'],'output_seconds':float(pi['format']['duration']),'pause_reductions':sum(e['kind']=='cut' and '结尾' not in e['reason'] for e in events),'pause_additions':sum(e['kind']=='add' for e in events),'removed_seconds':sum(e['end']-e['start'] for e in events if e['kind']=='cut'),'added_seconds':sum(e['seconds'] for e in events if e['kind']=='add')}
-    report={'version':VERSION,**durations,'decoded_source_frames':decoded_frames,'decoded_source_seconds':decoded_vd,'resolution':[ow,oh],'fps':str(fps),'video_bitrate':pv.get('bit_rate'),'audio_bitrate':pa.get('bit_rate'),'audio_target_bitrate':192000,'full_decode_passed':True,'timeline_checked':True,'cue_count':len(adjusted),'reference_guided_alignment':job.get('alignment') in ('english','multi'),'visual_review_required':bool(motion_warnings or caption_gaps),'picture_fit':job.get('picture_fit','smooth'),'picture_cuts':job.get('_picture_cuts',[]),'subtitle_removal':False,'max_identical_source_frames':max_repeats,'sample_frames':checks,'picture_motion_warnings':motion_warnings,'subtitle_gap_sound_warnings':caption_gaps,'warnings':['自动检查不认证译稿与听感，请试听并抽查音画同步。','时间轴同步不等于口型合成。']+([f'发现{len(motion_warnings)}处画面速度或剪切异常，请查看画面时间轴警告.json并核对人物动作。'] if motion_warnings else [])+([f'发现{len(caption_gaps)}处无字幕但音轨有明显声音，请查看字幕覆盖警告.json并试听确认。'] if caption_gaps else []),'speech_speed':speed,'pause_adjusted_audio_seconds':total*speed,'pitch_preserved':True}
+    report={'version':VERSION,**durations,'decoded_source_frames':decoded_frames,'decoded_source_seconds':decoded_vd,'resolution':[ow,oh],'fps':str(fps),'video_bitrate':pv.get('bit_rate'),'audio_bitrate':pa.get('bit_rate'),'audio_target_bitrate':192000,'full_decode_passed':True,'timeline_checked':True,'cue_count':len(adjusted),'reference_guided_alignment':job.get('alignment') in ('english','multi'),'visual_review_required':bool(motion_warnings or caption_gaps),'picture_fit':job.get('picture_fit','smooth'),'picture_cuts':job.get('_picture_cuts',[]),'picture_rescue':job.get('_picture_rescue',{'level':1,'status':'normal'}),'subtitle_removal':False,'max_identical_source_frames':max_repeats,'sample_frames':checks,'picture_motion_warnings':motion_warnings,'subtitle_gap_sound_warnings':caption_gaps,'warnings':['自动检查不认证译稿与听感，请试听并抽查音画同步。','时间轴同步不等于口型合成。']+([f'发现{len(motion_warnings)}处画面速度或剪切异常，请查看画面时间轴警告.json并核对人物动作。'] if motion_warnings else [])+([f'发现{len(caption_gaps)}处无字幕但音轨有明显声音，请查看字幕覆盖警告.json并试听确认。'] if caption_gaps else []),'speech_speed':speed,'pause_adjusted_audio_seconds':total*speed,'pitch_preserved':True}
     save_json(folder/'report.json',report)
     (folder/'停顿压缩结果.txt').write_text(pause_summary(m['audio_duration'],total,events,playback_speed(job))+f'\n输出倍速{speed:g}倍，保持音调；请试听并检查同步。\n',encoding='utf-8-sig')
     progress('完成并通过解码检查：'+str(final)+'；'+pause_summary(m['audio_duration'],total,events,playback_speed(job)));return str(folder)
