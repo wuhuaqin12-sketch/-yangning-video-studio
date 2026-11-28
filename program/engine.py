@@ -94,7 +94,8 @@ def selected_visual_timeline(source,target,source_duration,target_duration,job):
             return rate
     natural=NaturalPictureTimeline()
     from picture_rescue import rescue
-    resolved,resolved_anchors,audit=rescue(source,target,source_duration,target_duration,natural)
+    resolved,resolved_anchors,audit=rescue(source,target,source_duration,target_duration,natural,
+                                          max_level=job.get('_rescue_max_level',6))
     if audit['level']>1:
         job['_picture_rescue']=audit
     return resolved,resolved_anchors
@@ -164,7 +165,7 @@ def decoded_picture_duration(job,fps,declared,cancel):
 
 def fingerprint(job):
     result={}
-    for k in ('video','audio','source_srt','target_srt','chinese_srt','audio_reference_srt'):
+    for k in ('video','audio','source_srt','target_srt','chinese_srt','audio_reference_srt','alignment_reference_srt'):
         if k=='chinese_srt' and not (job.get('language')=='yue' and job.get('alignment')=='multi' and job.get('cantonese_alignment')=='chinese'):continue
         if not job.get(k):continue
         p=Path(job[k]).resolve();st=p.stat()
@@ -212,7 +213,16 @@ def prepare(job,cancel,progress=lambda s:None):
             aligned_chinese=align(chinese,audio,folder,cancel,progress,'yue',duration)
             dst=remap(chinese,aligned_chinese,dst,folder)
         else:
-            dst=align(dst,audio,folder,cancel,progress,job['language'],duration)
+            original_subtitles=dst
+            reference=(parse_srt(job['alignment_reference_srt'])
+                       if job.get('alignment_reference_srt') else dst)
+            from multilingual import keep_display_subtitles
+            if [c[0] for c in reference]!=[c[0] for c in original_subtitles]:
+                raise ValueError('配音定位参考稿与正式 SRT 的句号及数量不一致。')
+            located=align(reference,audio,folder,cancel,progress,job['language'],duration)
+            # ASR/reference wording is used solely to find voice timestamps.
+            # The displayed subtitle must retain the user's original SRT text.
+            dst=keep_display_subtitles(original_subtitles,located)
     elif dst[-1][2]>duration+.15:raise ValueError('已校对配音SRT超出音频；若只有原视频时间，请选择自动定位。')
     if dst[-1][2]>duration+.1:raise ValueError('定位超出音频时长，停止导出以防截断。')
     silences=detect(raw,rate,channels,cancel);word_rows=json.loads((folder/'words.json').read_text(encoding='utf8'))['words'] if (folder/'words.json').is_file() else None
@@ -223,17 +233,26 @@ def prepare(job,cancel,progress=lambda s:None):
             se=src[index+1][1] if index+1<len(src) else vd
             de=dst[index+1][1] if index+1<len(dst) else duration
             needed[s[0]]=max(0.,se-s[1]-(mapped(de,events)-mapped(d[1],events))/playback_speed(job))
-        # Preserve the exact legacy picture mapping for already safe material.
-        baseline,_=visual_timeline(src,dst,vd,duration)
-        baseline_risk=any(w['max_picture_speed']>1.5 for w in
-                          picture_motion_warnings(baseline,src,dst,vd,duration))
+        # Try the unchanged picture and adjacent/local borrowing before any
+        # destructive picture cut. Only an unresolved local plan may cut.
+        estimated_total=mapped(duration,events)/playback_speed(job)
+        estimated=[(i,mapped_cue_start(a,events)/playback_speed(job),
+                    mapped(b,events)/playback_speed(job),text) for i,a,b,text in dst]
+        trial=dict(job,_picture_cuts=[],_rescue_max_level=4)
+        selected_visual_timeline(src,estimated,vd,estimated_total,trial)
+        needs_cut=trial.get('_picture_rescue',{}).get('status')=='picture_cut_needed'
         cuts=(quiet_picture_cuts(job['video'],src,vd,
                any(s['codec_type']=='audio' for s in vi['streams']),cancel,needed)
-              if baseline_risk else [])
+              if needs_cut else [])
         job['_picture_cuts']=cuts
         save_json(folder/'原画面静音剪切记录.json',cuts)
         if cuts:progress(f'原片句间确认{len(cuts)}处静音且画面变化较小的候选剪切；请预览每处人物动作')
-        events,additions=extend_short_sentences(src,dst,events,vd,duration,playback_speed(job),cuts)
+        # Never lengthen narration merely to satisfy sentence picture anchors.
+        # The picture rescue runs first; optional pause insertion requires an
+        # explicit project setting and a separate listening review.
+        additions=[]
+        if job.get('allow_pause_additions') is True:
+            events,additions=extend_short_sentences(src,dst,events,vd,duration,playback_speed(job),cuts)
         save_json(folder/'句尾补停顿记录.json',additions)
         for item in additions:
             progress(f"{item['reason']} {item['seconds']:.2f}秒；请试听语气是否自然")
