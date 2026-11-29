@@ -6,8 +6,8 @@ from multilingual import LANGUAGES
 def normalize(job):
     job=dict(job)
     job['speed']=playback_speed(job)
-    # Existing projects retain their saved stable mode. New work selects
-    # conservative source-gap cuts and caps new sentence-end pauses.
+    # Existing projects retain their saved stable mode. New UI projects
+    # explicitly select adaptive picture matching without added pauses.
     if job.get('picture_fit')=='trim':job['picture_fit']='smooth'
     job.setdefault('picture_fit','smooth')
     if job['picture_fit'] not in ('smooth','adaptive'):

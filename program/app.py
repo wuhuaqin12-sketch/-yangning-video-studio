@@ -544,7 +544,7 @@ class App:
         ttk.Radiobutton(box,text='使用已校对配音SRT时间轴（可选）',variable=self.v['alignment'],value='timed').pack(anchor='w')
         ttk.Label(box,text='原画面与配音时长匹配',wraplength=660).pack(anchor='w',pady=(8,0))
         ttk.Label(box,text='画面定位',wraplength=660).pack(anchor='w',pady=(8,0))
-        ttk.Radiobutton(box,text='长配音延长画面；短配音只剪原片确认空白并补少量停顿（默认）',variable=self.v['picture_fit'],value='adaptive').pack(anchor='w')
+        ttk.Radiobutton(box,text='逐句匹配优先；异常时逐级调整画面并提示复核（默认）',variable=self.v['picture_fit'],value='adaptive').pack(anchor='w')
         ttk.Radiobutton(box,text='旧版句首定位（已有项目可继续使用）',variable=self.v['picture_fit'],value='smooth').pack(anchor='w')
         if self.v['language'].get()=='yue':
             ttk.Label(box,text='粤语定位方式（中文辅助 SRT 与粤语输出 SRT 可合并或拆分句子）').pack(anchor='w',pady=(8,0))
