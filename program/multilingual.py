@@ -1,7 +1,7 @@
 """Local reference-guided multilingual alignment; never uses source timestamps as narration times."""
 import json,math,os,re,subprocess,sys,time,unicodedata
 from pathlib import Path
-from media import Cancelled,executable
+from media import Cancelled,executable,run
 LANGUAGES={'en','ja','fr','de','es','it','ko','pt','zh','id','yue'}
 def keep_display_subtitles(display, located):
     """Use only verified voice times from a separate positioning reference."""
@@ -99,6 +99,68 @@ def english_reference(cues):
         output.append((ident,a,b,text))
     return output
 
+def _reliable_span(cue,segment,duration):
+    """Use only measured, non-collapsed neighbour speech as a clip boundary."""
+    words=segment.get('words',[])
+    if not words or text_key(''.join(w.get('word','') for w in words))!=text_key(cue[3]):return None
+    try:
+        starts=[float(w['start']) for w in words];ends=[float(w['end']) for w in words]
+    except (KeyError,TypeError,ValueError):return None
+    if not all(math.isfinite(v) and 0<=v<=duration+.03 for v in starts+ends):return None
+    if any(b<a for a,b in zip(starts,ends)):return None
+    if len(words)>=5 and sum(b==a for a,b in zip(starts,ends))>=max(3,math.ceil(len(words)*.4)):return None
+    if not any(b>a for a,b in zip(starts,ends)):return None
+    if any(starts[i]<ends[i-1]-.001 for i in range(1,len(words))):return None
+    return starts[0],ends[-1]
+
+def _local_retry(cues,original,index,audio,folder,cancel,progress,language,duration):
+    """Realign only the failed sentence plus measured neighbouring speech."""
+    segments=original.get('segments',[])
+    if len(segments)!=len(cues):raise ValueError('无法从整段定位确定局部语音边界，请核查配音和定位参考稿。')
+    left=max(0,index-1);right=min(len(cues),index+2)
+    before=_reliable_span(cues[left],segments[left],duration) if left<index else None
+    after=_reliable_span(cues[right-1],segments[right-1],duration) if right-1>index else None
+    if not before or not after or after[1]-before[0]<.5:
+        raise ValueError('相邻句没有可信的语音边界，无法安全裁出局部音频。')
+    start=max(0.,before[0]-.25);end=min(duration,after[1]+.25)
+    if left and (outside:=_reliable_span(cues[left-1],segments[left-1],duration)):
+        start=max(start,outside[1])
+    if right<len(cues) and (outside:=_reliable_span(cues[right],segments[right],duration)):
+        end=min(end,outside[0])
+    if end-start<.5:raise ValueError('局部音频范围过短，无法安全重新定位。')
+    local=folder/'alignment_local';local.mkdir(exist_ok=True)
+    clip=local/'voice_window.wav'
+    run([executable('ffmpeg'),'-v','error','-y','-ss',f'{start:.6f}','-t',f'{end-start:.6f}',
+         '-i',str(audio),'-vn','-ac','1','-ar','16000',str(clip)],cancel)
+    request=local/'alignment_request.json'
+    lines=[re.sub('<[^>]*>','',c[3]).replace('\n',' ').strip() for c in cues[left:right]]
+    request.write_text(json.dumps(dict(audio=str(clip),text='\n'.join(lines),
+                                  language=('zh' if language=='yue' else language)),ensure_ascii=False),encoding='utf8')
+    progress(f'第{cues[index][0]}句相邻合并仍异常，正在用原配音局部片段重新定位（可停止）')
+    _worker_run(request,local,cancel,progress)
+    result=json.loads((local/'multilingual_result.json').read_text(encoding='utf8'))
+    # Validate local word boundaries before shifting measured clip times back
+    # to the original audio clock. No SRT timestamps enter this calculation.
+    validate(cues[left:right],result,end-start,join_subwords=True)
+    local_segments=result['segments']
+    if len(local_segments)!=right-left:
+        words=[w for s in local_segments for w in s.get('words',[])]
+        local_segments=[];pos=0
+        for cue in cues[left:right]:
+            key=text_key(cue[3]);selected=[];matched=''
+            while len(matched)<len(key) and pos<len(words):
+                w=words[pos];pos+=1;selected.append(w);matched+=text_key(w['word'])
+            if matched!=key:raise ValueError('局部语音词边界无法对应原字幕。')
+            local_segments.append({'words':selected})
+    translated=[{'words':[dict(w,start=float(w['start'])+start,end=float(w['end'])+start)
+                         for w in seg['words']]} for seg in local_segments]
+    combined=dict(original,segments=segments[:left]+translated+segments[right:])
+    aligned,rows,ids=validate(cues,combined,duration,join_subwords=True)
+    # The rescued window must still contain the measured neighbour speech.
+    if aligned[left][1]>before[0]+.5 or aligned[right-1][2]<after[1]-.5:
+        raise ValueError('局部重定位与相邻配音不一致，须人工核对。')
+    return combined,aligned,rows,ids,dict(start=start,end=end,from_cue=cues[left][0],to_cue=cues[right-1][0])
+
 def align(cues,audio,folder,cancel,progress,language,duration):
     if language not in LANGUAGES:raise ValueError('此语言尚未接入自动定位，请提供已校对的配音SRT。')
     if language=='en':cues=english_reference(cues)
@@ -108,6 +170,7 @@ def align(cues,audio,folder,cancel,progress,language,duration):
     request.write_text(json.dumps(dict(audio=str(Path(audio).resolve()),text=text,language=('zh' if language=='yue' else language)),ensure_ascii=False),encoding='utf8')
     _worker_run(request,folder,cancel,progress)
     result=json.loads((folder/'multilingual_result.json').read_text(encoding='utf8'))
+    initial=result;rescue_info=None
     try:
         try:
             aligned,rows,ids=validate(cues,result,duration,join_subwords=True)
@@ -131,11 +194,19 @@ def align(cues,audio,folder,cancel,progress,language,duration):
             # Force text-based repartition even if the model returns the original count.
             retry_words=[w for seg in result.get('segments',[]) for w in seg.get('words',[])]
             result=dict(result,segments=[{'words':retry_words}])
-            aligned,rows,ids=validate(cues,result,duration,join_subwords=True)
+            try:
+                aligned,rows,ids=validate(cues,result,duration,join_subwords=True)
+                rescue_info=dict(method='adjacent_merge',cue=cues[index][0])
+            except ValueError as merged_error:
+                try:
+                    result,aligned,rows,ids,window=_local_retry(cues,initial,index,audio,folder,cancel,progress,language,duration)
+                    rescue_info=dict(method='local_audio_realign',cue=cues[index][0],window=window,review_required=True)
+                except ValueError as local_error:
+                    raise ValueError(f'{merged_error} 局部原配音重定位也未通过：{local_error}') from local_error
     except ValueError as exc:
-        (folder/'alignment_diagnostics.json').write_text(json.dumps(dict(status='failed',language=language,error=str(exc),reference_times_ignored=True),ensure_ascii=False,indent=2),encoding='utf8')
+        (folder/'alignment_diagnostics.json').write_text(json.dumps(dict(status='failed',language=language,error=str(exc),reference_times_ignored=True,advice='请核对本次配音与SRT文字，并提供原配音及此诊断文件；无需先重新生成配音。'),ensure_ascii=False,indent=2),encoding='utf8')
         raise ValueError(str(exc)+' 定位诊断：'+str(folder/'alignment_diagnostics.json')) from exc
-    (folder/'alignment_diagnostics.json').write_text(json.dumps(dict(status='completed',language=language,reference_times_ignored=True,reference_cues=cues,aligned_cues=aligned),ensure_ascii=False,indent=2),encoding='utf8')
+    (folder/'alignment_diagnostics.json').write_text(json.dumps(dict(status='completed',language=language,reference_times_ignored=True,rescue=rescue_info,reference_cues=cues,aligned_cues=aligned),ensure_ascii=False,indent=2),encoding='utf8')
     (folder/'words.json').write_text(json.dumps(dict(backend='stable-ts-cpu',model=result.get('_yangning_model','unknown'),reference_guided=True,zero_duration_units_grouped=sum(float(w['end'])==float(w['start']) for seg in result.get('segments',[]) for w in seg.get('words',[])),language=language,words=rows,cue_ids=ids),ensure_ascii=False,indent=2),encoding='utf8')
     progress('多语言字词组定位完成，开始分析自然停顿')
     return aligned
