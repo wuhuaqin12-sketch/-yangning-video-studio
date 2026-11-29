@@ -151,6 +151,33 @@ class MultiTests(unittest.TestCase):
                 m.align(cues,self.f,self.p,threading.Event(),lambda s:None,'fr',3.)
         cut.assert_not_called()
 
+    def test_collapsed_cluster_expands_to_nearest_trusted_anchors(self):
+        cues=[(i,10*i,10*i+1,text) for i,text in enumerate(
+            ['One.','Two three four five.','Repeated line.','Next line.','Last.'],1)]
+        original={'segments':[
+            {'words':[dict(word='One.',start=1.,end=1.8)]},
+            {'words':[dict(word=w,start=2. if j else 1.9,end=2. if j else 2.)
+                      for j,w in enumerate(('Two ','three ','four ','five.'))]},
+            {'words':[dict(word='Repeated line.',start=2.,end=2.)]},
+            {'words':[dict(word='Next line.',start=2.,end=2.)]},
+            {'words':[dict(word='Last.',start=5.,end=5.8)]}]}
+        calls=[]
+        def worker(req,folder,cancel,progress):
+            data=json.loads(req.read_text(encoding='utf8'));calls.append(data)
+            result=original if len(calls)<3 else {'segments':[
+                {'words':[dict(word='One.',start=.25,end=1.05)]},
+                {'words':[dict(word='Two three four five.',start=1.25,end=2.)]},
+                {'words':[dict(word='Repeated line.',start=2.25,end=2.8)]},
+                {'words':[dict(word='Next line.',start=3.1,end=3.8)]},
+                {'words':[dict(word='Last.',start=4.25,end=5.05)]}]}
+            (folder/'multilingual_result.json').write_text(json.dumps(result),encoding='utf8')
+        with patch.object(m,'_worker_run',side_effect=worker),patch.object(m,'run'):
+            located=m.align(cues,self.f,self.p,threading.Event(),lambda s:None,'id',7.)
+        self.assertEqual(len(calls),3)
+        self.assertEqual(len(calls[-1]['text'].splitlines()),5)
+        self.assertEqual(located[2][1:3],(3.,3.55))
+        self.assertEqual(located[3][3],'Next line.')
+
     def test_stop_worker(self):
         stop=threading.Event();stop.set()
         with self.assertRaises(m.Cancelled):m._worker_run(self.f,self.p,stop,lambda s:None)

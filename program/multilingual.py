@@ -108,7 +108,7 @@ def _reliable_span(cue,segment,duration):
     except (KeyError,TypeError,ValueError):return None
     if not all(math.isfinite(v) and 0<=v<=duration+.03 for v in starts+ends):return None
     if any(b<a for a,b in zip(starts,ends)):return None
-    if len(words)>=5 and sum(b==a for a,b in zip(starts,ends))>=max(3,math.ceil(len(words)*.4)):return None
+    if len(words)>=2 and sum(b==a for a,b in zip(starts,ends))>=max(2,math.ceil(len(words)*.4)):return None
     if not any(b>a for a,b in zip(starts,ends)):return None
     if any(starts[i]<ends[i-1]-.001 for i in range(1,len(words))):return None
     return starts[0],ends[-1]
@@ -117,9 +117,15 @@ def _local_retry(cues,original,index,audio,folder,cancel,progress,language,durat
     """Realign only the failed sentence plus measured neighbouring speech."""
     segments=original.get('segments',[])
     if len(segments)!=len(cues):raise ValueError('无法从整段定位确定局部语音边界，请核查配音和定位参考稿。')
-    left=max(0,index-1);right=min(len(cues),index+2)
+    # One collapsed cue often drags its immediate neighbours to the same
+    # timestamp. Search a few sentences outward for actual acoustic anchors.
+    left=next((i for i in range(index-1,max(-1,index-6),-1)
+               if _reliable_span(cues[i],segments[i],duration)),index)
+    right_anchor=next((i for i in range(index+1,min(len(cues),index+6))
+                       if _reliable_span(cues[i],segments[i],duration)),index)
+    right=right_anchor+1
     before=_reliable_span(cues[left],segments[left],duration) if left<index else None
-    after=_reliable_span(cues[right-1],segments[right-1],duration) if right-1>index else None
+    after=_reliable_span(cues[right_anchor],segments[right_anchor],duration) if right_anchor>index else None
     if not before or not after or after[1]-before[0]<.5:
         raise ValueError('相邻句没有可信的语音边界，无法安全裁出局部音频。')
     start=max(0.,before[0]-.25);end=min(duration,after[1]+.25)
@@ -127,7 +133,7 @@ def _local_retry(cues,original,index,audio,folder,cancel,progress,language,durat
         start=max(start,outside[1])
     if right<len(cues) and (outside:=_reliable_span(cues[right],segments[right],duration)):
         end=min(end,outside[0])
-    if end-start<.5:raise ValueError('局部音频范围过短，无法安全重新定位。')
+    if end-start<.5 or end-start>45:raise ValueError('局部音频范围过短或过长，无法安全重新定位。')
     local=folder/'alignment_local';local.mkdir(exist_ok=True)
     clip=local/'voice_window.wav'
     run([executable('ffmpeg'),'-v','error','-y','-ss',f'{start:.6f}','-t',f'{end-start:.6f}',
