@@ -12,6 +12,11 @@ class MultiTests(unittest.TestCase):
             job=workflow.normalize(dict(language=lang,alignment='auto',source_srt=str(self.f),video=str(self.f),audio=str(self.f),output=str(self.p),**options))
             self.assertEqual(job['alignment'],'multi');self.assertEqual(job['target_srt'],str(self.f))
     def test_words_and_reference_times(self):
+        display=[(6,14.,16.,'SRT 正式字幕'),(7,16.,18.,'下一句')]
+        located=[(6,13.3,15.4,'临时转写'),(7,16.26,17.62,'不同参考文字')]
+        self.assertEqual(m.keep_display_subtitles(display,located),
+                         [(6,13.3,15.4,'SRT 正式字幕'),(7,16.26,17.62,'下一句')])
+        with self.assertRaises(ValueError):m.keep_display_subtitles(display,located[:1])
         for text in ('目を覚ましてください。','Réveillez-vous maintenant.','Bitte wachen Sie auf.'):
             cues=[(1,20,30,text)]
             result={'segments':[{'words':[dict(word=text,start=1.,end=2.)]}]}
@@ -71,6 +76,13 @@ class MultiTests(unittest.TestCase):
         aligned,_,_=m.validate(cues,result,4)
         self.assertEqual(len(aligned),2)
         self.assertEqual(aligned[1][1:3],(2.0,3.1))
+
+    def test_collapsed_french_words_do_not_pass_as_real_cue_time(self):
+        words=[dict(word=w,start=1.0 if n else .5,end=1.0) for n,w in
+               enumerate(['Parce',' que',' vous',' êtes',' soit',' attachés',' à',' ce'])]
+        with self.assertRaisesRegex(ValueError,'词级定位大量零时长'):
+            m.validate([(6,14.1,16.133,'Parce que vous êtes soit attachés à ce')],
+                       {'segments':[{'words':words}]},3.,join_subwords=True)
 
     def test_zero_duration_retries_neighbours_without_source_times(self):
         cues=[(1,40,41,'Bonjour.'),(2,41,42,'Vous êtes ici.'),(3,42,43,'Merci.')]

@@ -37,8 +37,10 @@ class BurnedSubtitleSyncTests(unittest.TestCase):
             self.assertAlmostEqual(second,2.3)
             adjusted=[(1,0.,1.5,'one'),(2,second,mapped(voice[1][2],events),'two')]
             picture,_=selected_visual_timeline(source,adjusted,6.8,total,{'picture_fit':'adaptive'})
-            self.assertAlmostEqual(float(picture(second)),3.8)
-            self.assertGreater(max(float(picture.derivative()(t)) for t in np.linspace(0,second,10)),1.)
+            # A 1.65x sentence-start jump triggers picture rescue; the voice
+            # and both subtitle timestamps above remain unchanged.
+            self.assertLess(float(picture(second)),3.8)
+            self.assertLessEqual(max(float(picture.derivative()(t)) for t in np.linspace(0,total,10)),1.5)
     def test_only_subtitle_gap_can_be_cut_and_preview_has_same_jump(self):
         source=[(1,0.,1.,'中一'),(2,2.,3.,'中二')]
         cuts=[dict(cue=1,start=1.2,end=1.7)]

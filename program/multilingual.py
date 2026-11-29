@@ -3,6 +3,13 @@ import json,math,os,re,subprocess,sys,time,unicodedata
 from pathlib import Path
 from media import Cancelled,executable
 LANGUAGES={'en','ja','fr','de','es','it','ko','pt','zh','id','yue'}
+def keep_display_subtitles(display, located):
+    """Use only verified voice times from a separate positioning reference."""
+    if [c[0] for c in display]!=[c[0] for c in located]:
+        raise ValueError('配音定位参考稿与正式 SRT 的句号及数量不一致。')
+    return [(original[0],cue[1],cue[2],original[3])
+            for original,cue in zip(display,located)]
+
 def text_key(text):
     text=re.sub('<[^>]*>','',text)
     return ''.join(c for c in unicodedata.normalize('NFKC',text).casefold() if c.isalnum())
@@ -31,6 +38,13 @@ def validate(cues,result,duration,join_subwords=False):
         words=seg.get('words',[])
         if not words or text_key(''.join(w['word'] for w in words))!=text_key(text):raise ValueError(f'第{ident}句未能完整定位文字；请核查这一句的配音与稿件。原SRT的旧时间不需要匹配配音。')
         if join_subwords:
+            # A model may return a positive cue span while collapsing most of
+            # its words onto one zero-duration boundary. Joining those words
+            # would hide an untrustworthy sentence time and create extreme
+            # picture acceleration downstream.
+            collapsed=sum(float(w['end'])==float(w['start']) for w in words)
+            if len(words)>=5 and collapsed>=max(3,math.ceil(len(words)*.4)):
+                raise ValueError(f'第{ident}句词级定位大量零时长，须与相邻句重新定位。')
             grouped=[];pending='';pending_start=None
             for w in words:
                 a,b=float(w['start']),float(w['end'])
@@ -98,7 +112,7 @@ def align(cues,audio,folder,cancel,progress,language,duration):
         try:
             aligned,rows,ids=validate(cues,result,duration,join_subwords=True)
         except ValueError as first:
-            match=re.search(r'第(\d+)句没有有效定位时长',str(first))
+            match=re.search(r'第(\d+)句(?:没有有效定位时长|词级定位大量零时长)',str(first))
             if not match or len(cues)<2:raise
             index=next((i for i,c in enumerate(cues) if str(c[0])==match.group(1)),None)
             if index is None:raise
