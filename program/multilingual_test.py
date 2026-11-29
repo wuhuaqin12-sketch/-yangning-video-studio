@@ -108,6 +108,76 @@ class MultiTests(unittest.TestCase):
         self.assertEqual(aligned[1][1:3],(1.,1.9))
         self.assertTrue((self.p/'alignment_retry/multilingual_result.json').exists())
 
+    def test_local_original_audio_window_rescues_failed_merge(self):
+        cues=[(1,40,41,'Bonjour.'),(2,41,42,'Vous êtes ici.'),(3,42,43,'Merci.'),
+              (4,43,44,'Au revoir.')]
+        requests=[];commands=[]
+        def worker(req,folder,cancel,progress):
+            data=json.loads(req.read_text(encoding='utf8'));requests.append(data)
+            if len(requests)<3:
+                segments=[{'words':[dict(word='Bonjour.',start=1.,end=1.8)]},
+                          {'words':[dict(word='Vous êtes ici.',start=1.9,end=1.9)]},
+                          {'words':[dict(word='Merci.',start=3.,end=3.7)]},
+                          {'words':[dict(word='Au revoir.',start=4.,end=4.6)]}]
+            else:
+                self.assertEqual(data['text'],'Bonjour.\nVous êtes ici.\nMerci.')
+                self.assertTrue(data['audio'].endswith('voice_window.wav'))
+                segments=[{'words':[dict(word='Bonjour.',start=.25,end=1.05)]},
+                          {'words':[dict(word='Vous êtes ici.',start=1.15,end=2.0)]},
+                          {'words':[dict(word='Merci.',start=2.25,end=2.95)]}]
+            (folder/'multilingual_result.json').write_text(json.dumps({'segments':segments}),encoding='utf8')
+        def ffmpeg(args,cancel):commands.append(args)
+        with patch.object(m,'_worker_run',side_effect=worker),patch.object(m,'run',side_effect=ffmpeg):
+            aligned=m.align(cues,self.f,self.p,threading.Event(),lambda s:None,'fr',5.)
+        self.assertEqual(len(requests),3)
+        self.assertAlmostEqual(aligned[1][1],1.9)
+        self.assertAlmostEqual(aligned[1][2],2.75)
+        self.assertEqual(aligned[1][3],'Vous êtes ici.')
+        self.assertEqual(aligned[3][1:3],(4.,4.6))
+        self.assertEqual(commands[0][0],m.executable('ffmpeg'))
+        diagnosis=json.loads((self.p/'alignment_diagnostics.json').read_text(encoding='utf8'))
+        self.assertEqual(diagnosis['rescue']['method'],'local_audio_realign')
+        self.assertTrue(diagnosis['rescue']['review_required'])
+
+    def test_unreliable_neighbours_stop_without_made_up_times(self):
+        cues=[(1,0,1,'A.'),(2,1,2,'B.'),(3,2,3,'C.')]
+        def worker(req,folder,cancel,progress):
+            segments=[{'words':[dict(word='A.',start=.1,end=.1)]},
+                      {'words':[dict(word='B.',start=.5,end=.5)]},
+                      {'words':[dict(word='C.',start=.8,end=.8)]}]
+            (folder/'multilingual_result.json').write_text(json.dumps({'segments':segments}),encoding='utf8')
+        with patch.object(m,'_worker_run',side_effect=worker),patch.object(m,'run') as cut:
+            with self.assertRaisesRegex(ValueError,'定位诊断'):
+                m.align(cues,self.f,self.p,threading.Event(),lambda s:None,'fr',3.)
+        cut.assert_not_called()
+
+    def test_collapsed_cluster_expands_to_nearest_trusted_anchors(self):
+        cues=[(i,10*i,10*i+1,text) for i,text in enumerate(
+            ['One.','Two three four five.','Repeated line.','Next line.','Last.'],1)]
+        original={'segments':[
+            {'words':[dict(word='One.',start=1.,end=1.8)]},
+            {'words':[dict(word=w,start=2. if j else 1.9,end=2. if j else 2.)
+                      for j,w in enumerate(('Two ','three ','four ','five.'))]},
+            {'words':[dict(word='Repeated line.',start=2.,end=2.)]},
+            {'words':[dict(word='Next line.',start=2.,end=2.)]},
+            {'words':[dict(word='Last.',start=5.,end=5.8)]}]}
+        calls=[]
+        def worker(req,folder,cancel,progress):
+            data=json.loads(req.read_text(encoding='utf8'));calls.append(data)
+            result=original if len(calls)<3 else {'segments':[
+                {'words':[dict(word='One.',start=.25,end=1.05)]},
+                {'words':[dict(word='Two three four five.',start=1.25,end=2.)]},
+                {'words':[dict(word='Repeated line.',start=2.25,end=2.8)]},
+                {'words':[dict(word='Next line.',start=3.1,end=3.8)]},
+                {'words':[dict(word='Last.',start=4.25,end=5.05)]}]}
+            (folder/'multilingual_result.json').write_text(json.dumps(result),encoding='utf8')
+        with patch.object(m,'_worker_run',side_effect=worker),patch.object(m,'run'):
+            located=m.align(cues,self.f,self.p,threading.Event(),lambda s:None,'id',7.)
+        self.assertEqual(len(calls),3)
+        self.assertEqual(len(calls[-1]['text'].splitlines()),5)
+        self.assertEqual(located[2][1:3],(3.,3.55))
+        self.assertEqual(located[3][3],'Next line.')
+
     def test_stop_worker(self):
         stop=threading.Event();stop.set()
         with self.assertRaises(m.Cancelled):m._worker_run(self.f,self.p,stop,lambda s:None)

@@ -19,7 +19,7 @@ def main():
     package_dir=sandbox/'package';package_dir.mkdir(exist_ok=True)
     url='https://github.com/wuhuaqin12-sketch/-yangning-video-studio/releases/download/v'+VERSION+'/YangNing_VideoStudio_Windows_'+VERSION+'.zip'
     feed='https://github.com/wuhuaqin12-sketch/-yangning-video-studio/releases/latest/download/latest.json'
-    subprocess.run([sys.executable,str(repo/'make_release.py'),'--version',VERSION,'--package-url',url,'--manifest-url',feed,'--output',str(package_dir),'--notes','逐句匹配优先；异常时相邻句重定位、局部画面借用与整段/全局兜底。保留正式SRT文字与原配音，安全剪辑及高等级补救标记人工复核。法语V18原SRT措辞与实际配音多处不同，须人工核对。旧稳定版备份保留。'],check=True)
+    subprocess.run([sys.executable,str(repo/'make_release.py'),'--version',VERSION,'--package-url',url,'--manifest-url',feed,'--output',str(package_dir),'--notes','词级定位仍零时长时，先合并相邻句，再用原音频可信邻句范围局部重定位；保留原配音和正式SRT文字，标记人工试听。V15印尼语第10句原音频定位实测通过；未完成该素材整片画面验收。旧稳定版备份保留。'],check=True)
     package=package_dir/('YangNing_VideoStudio_Windows_'+VERSION+'.zip')
     info=json.loads((package_dir/'latest.json').read_text())
     with zipfile.ZipFile(package) as z:
