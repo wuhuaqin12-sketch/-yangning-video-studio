@@ -41,7 +41,7 @@ def remove_frame(frame,roi):
     fixed[mask==0]=frame[mask==0]
     return fixed,mask
 
-def process(source,out,stream,roi,cancel,start=0,duration=None,progress=lambda _:None):
+def process(source,out,stream,roi,cancel,start=0,duration=None,progress=lambda _:None,*,regions=None):
     """Use constant 30fps timestamps, matching the existing composition stage.
 
     Only a frame and its masks are held in RAM. Inputs stay read-only. Audio is
@@ -52,6 +52,14 @@ def process(source,out,stream,roi,cancel,start=0,duration=None,progress=lambda _
     cv2.setNumThreads(1)
     if cancel.is_set():raise Cancelled('已停止')
     width,height=int(stream['width']),int(stream['height'])
+    # The production path still calls this function with a single ROI.
+    # Standalone removal can supply multiple non-overlapping bands, applying
+    # precisely the same mask repair to each frame in one streaming pass.
+    bands=tuple(regions) if regions is not None else (roi,)
+    if not bands:raise ValueError('请先选择字幕区域。')
+    for x,y,w,h in bands:
+        if min(x,y)<0 or min(w,h)<2 or x+w>width or y+h>height:
+            raise ValueError('字幕处理区域须位于原视频内。')
     size=width*height*3;out=Path(out);out.parent.mkdir(parents=True,exist_ok=True)
     options=dict(creationflags=0x08000000 if os.name=='nt' else 0)
     ffmpeg=executable('ffmpeg');timing=['-ss',str(start)] if start else []
@@ -69,7 +77,15 @@ def process(source,out,stream,roi,cancel,start=0,duration=None,progress=lambda _
                     if not raw:break
                     if len(raw)!=size:raise RuntimeError('字幕处理视频解码帧不完整。')
                     frame=np.frombuffer(raw,np.uint8).reshape(height,width,3)
-                    fixed,mask=remove_frame(frame,roi);count=int(np.count_nonzero(mask))
+                    if len(bands)==1:
+                        fixed,mask=remove_frame(frame,bands[0])
+                    else:
+                        fixed=frame.copy();mask=np.zeros((height,width),np.uint8)
+                        for band in bands:
+                            repaired,part=remove_frame(frame,band)
+                            fixed[part!=0]=repaired[part!=0]
+                            np.maximum(mask,part,out=mask)
+                    count=int(np.count_nonzero(mask))
                     changed+=count;largest=max(largest,count);frames+=1
                     encoder.stdin.write(fixed.tobytes())
                     if frames%150==0:progress(f'仅文字与描边：已处理 {frames/30:.0f} 秒'+(f' / {duration:.0f} 秒' if duration else ''))
@@ -94,7 +110,8 @@ def process(source,out,stream,roi,cancel,start=0,duration=None,progress=lambda _
                             if channel is not None:
                                 try:channel.close()
                                 except (OSError,ValueError):pass
-    record=dict(algorithm=ALGORITHM,roi=list(roi),frames=frames,fps=30,duration=frames/30,changed_mask_pixels=changed,max_mask_pixels=largest,processing_scope='detected white text and dark outlines inside selected row',whole_rectangle_repair=False,limitations=['白字深描边启发式遮罩，不是OCR或AI重建；复杂画面可能误判、残留、模糊或闪烁。','素材需重新框选字幕行并预览确认。'])
+    record=dict(algorithm=ALGORITHM,roi=list(bands[0]),frames=frames,fps=30,duration=frames/30,changed_mask_pixels=changed,max_mask_pixels=largest,processing_scope='detected white text and dark outlines inside selected row',whole_rectangle_repair=False,limitations=['白字深描边启发式遮罩，不是OCR或AI重建；复杂画面可能误判、残留、模糊或闪烁。','素材需重新框选字幕行并预览确认。'])
+    if regions is not None:record['regions']=[list(band) for band in bands]
     out.with_suffix('.glyph.json').write_text(json.dumps(record,ensure_ascii=False,indent=2),encoding='utf8')
     progress('仅文字与描边处理完成。'+('未检测到匹配的白字描边，请检查区域或字体颜色。' if not changed else '请检查预览中的文字残留与画面细节。'))
     return str(out)

@@ -51,6 +51,8 @@ class App:
         self.apply_simple_styles()
         heading=ttk.Frame(pane);heading.pack(fill='x',pady=(0,4))
         ttk.Label(heading,text='杨宁视频工作室',font=('Microsoft YaHei UI',20,'bold')).pack(side='left')
+        self.subtitle_removal_button=ttk.Button(heading,text='去字幕',command=self.open_subtitle_removal)
+        self.subtitle_removal_button.pack(side='right',ipadx=18,ipady=4)
         form=ttk.LabelFrame(pane,text='① 导入素材',padding=12,style='Section.TLabelframe');form.pack(fill='x',pady=6)
         self.material_form=form
         self.material_mode_row=ttk.Frame(form);self.material_mode_row.grid(row=0,column=0,columnspan=3,sticky='ew',pady=(0,6))
@@ -147,10 +149,14 @@ class App:
         project=tk.Menu(menu,tearoff=False);menu.add_cascade(label='项目',menu=project)
         project.add_command(label='打开项目',command=self.sequence_panel.load);project.add_command(label='保存项目',command=self.sequence_panel.save_as)
         tools=tk.Menu(menu,tearoff=False);menu.add_cascade(label='工具',menu=tools)
+        tools.add_command(label='去字幕（独立工具）',command=self.open_subtitle_removal)
         for label,command in [('声音处理',self.sound_settings),('停顿与速度',self.timing_settings),('标题与字幕样式',self.publish),('批量与高级设置',self.advanced)]:tools.add_command(label=label,command=command)
         help_menu=tk.Menu(menu,tearoff=False);menu.add_cascade(label='更新与恢复',menu=help_menu)
         help_menu.add_command(label='检查更新',command=lambda:self.desktop_updates.check(True));help_menu.add_command(label='更新设置',command=self.desktop_updates.settings)
         help_menu.add_command(label='恢复到稳定版v12.11',command=self.sequence_panel.recover)
+    def open_subtitle_removal(self):
+        from subtitle_remove_ui import show
+        return show(self)
     def review_current(self):
         if self.busy:return
         try:folder=Path(self.current(True)['analysis'])

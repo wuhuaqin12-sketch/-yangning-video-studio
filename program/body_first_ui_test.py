@@ -254,4 +254,6 @@ class BodyFirstUITests(unittest.TestCase):
             self.app.poll()
         self.assertEqual(self.panel.v['background'].get(),str(bg));dialog.destroy()
 
+# The formal Windows UI suite also opens and exports through the new entry.
+from subtitle_remove_test import SubtitleOnlyUITests
 if __name__=='__main__':unittest.main()

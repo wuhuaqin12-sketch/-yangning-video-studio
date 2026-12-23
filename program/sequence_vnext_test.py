@@ -188,4 +188,6 @@ class RenderTests(unittest.TestCase):
         report=json.loads((folder/'report.json').read_text())
         self.assertEqual(report['decoded_source_frames'],24);self.assertTrue(report['full_decode_passed'])
 
+# Run standalone subtitle-only backend acceptance in the existing formal suite.
+from subtitle_remove_test import SubtitleOnlyTests
 if __name__=='__main__':unittest.main()
